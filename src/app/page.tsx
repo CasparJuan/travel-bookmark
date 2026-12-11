@@ -11,13 +11,28 @@ async function getBookmarks(): Promise<Bookmark[]> {
     { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }
   );
 
-  const { data } = await supabase
-    .from("bookmarks")
-    .select("*")
-    .eq("group_id", DEFAULT_GROUP_ID)
-    .order("created_at", { ascending: false });
+  // Supabase / PostgREST 預設一次最多回 1000 筆，超過會被截斷。
+  // 用 .range() 分批抓，直到回傳少於一頁為止，全部抓完再回傳。
+  const PAGE_SIZE = 1000;
+  const all: Bookmark[] = [];
+  let from = 0;
 
-  return data || [];
+  for (;;) {
+    const { data, error } = await supabase
+      .from("bookmarks")
+      .select("*")
+      .eq("group_id", DEFAULT_GROUP_ID)
+      .order("created_at", { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw error;
+    const page = data || [];
+    all.push(...page);
+    if (page.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return all;
 }
 
 async function getGroupName(): Promise<string> {
