@@ -36,12 +36,14 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
     search: "",
   });
   const [page, setPage] = useState(1);
+  const [viewMode, setViewMode] = useState<"all" | "branches">("all");
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
   const PAGE_SIZE = 50;
 
   // 篩選條件一變，回到第 1 頁
   useEffect(() => {
     setPage(1);
-  }, [filters.city, filters.district, filters.placeType, filters.search]);
+  }, [filters.city, filters.district, filters.placeType, filters.search, viewMode]);
 
   const districts = filters.city ? CITIES[filters.city] || [] : [];
 
@@ -92,9 +94,58 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
     return true;
   });
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  // 分店資料夾：同名出現不只一次的，收進同一個資料夾，依縣市行政區排
+  const normalizeTitle = (s?: string | null) =>
+    (s || "")
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/臺/g, "台")
+      .replace(/[\s\-_・·,，.。()（）\[\]【】/／|｜:：;；'"]+/g, "");
+  // 資料夾名稱 = 店名去掉分店名，例：THE春 板橋店 → THE春、同樂食鍋（竹北自強店）→ 同樂食鍋
+  const stripBranchName = (raw?: string | null) => {
+    if (!raw) return "";
+    let s = raw.trim();
+    s = s.replace(/[（(【\[][^）)】\]]*(店|分店)[^）)】\]]*[）)】\]]/g, "");
+    s = s.replace(/[\s\-–—|｜·・]+[^\s\-–—|｜·・]{1,12}(分店|旗艦店|本店|店)$/u, "");
+    s = s.replace(/[^\s]{2,}(分店)$/u, "");
+    return s.trim() || raw.trim();
+  };
+  const branchMap = new Map<string, Bookmark[]>();
+  for (const b of filtered) {
+    const base = stripBranchName(b.title);
+    const key = normalizeTitle(base);
+    if (!key || key === normalizeTitle("店名未載明於文案")) continue;
+    const arr = branchMap.get(key) || [];
+    arr.push(b);
+    branchMap.set(key, arr);
+  }
+  const branchGroups = Array.from(branchMap.entries())
+    .filter(([, items]) => items.length > 1)
+    .map(([key, items]) => ({
+      key,
+      title: stripBranchName(items[0].title) || "未命名",
+      items: [...items].sort((a, b) =>
+        `${a.city || ""}${a.district || ""}`.localeCompare(
+          `${b.city || ""}${b.district || ""}`,
+          "zh-Hant"
+        )
+      ),
+    }))
+    .sort(
+      (a, b) =>
+        b.items.length - a.items.length ||
+        a.title.localeCompare(b.title, "zh-Hant")
+    );
+
+  const totalItems =
+    viewMode === "branches" ? branchGroups.length : filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const paged = filtered.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
+  const pagedGroups = branchGroups.slice(
     (currentPage - 1) * PAGE_SIZE,
     currentPage * PAGE_SIZE
   );
@@ -126,6 +177,30 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
           </span>
         </div>
       </header>
+
+      {/* View mode: 全部收藏 / 分店資料夾 */}
+      <div className="px-4 pt-4 flex gap-2">
+        <button
+          onClick={() => setViewMode("all")}
+          className={`px-4 py-1.5 rounded-full text-sm font-medium ${
+            viewMode === "all"
+              ? "bg-primary text-primary-fg"
+              : "bg-card border border-border"
+          }`}
+        >
+          全部收藏
+        </button>
+        <button
+          onClick={() => setViewMode("branches")}
+          className={`px-4 py-1.5 rounded-full text-sm font-medium ${
+            viewMode === "branches"
+              ? "bg-primary text-primary-fg"
+              : "bg-card border border-border"
+          }`}
+        >
+          📁 分店資料夾（{branchGroups.length}）
+        </button>
+      </div>
 
       {/* Filters */}
       <div className="px-4 pt-4 space-y-3">
@@ -177,14 +252,93 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
       {/* Stats */}
       <div className="px-4 pt-3 pb-1">
         <p className="text-sm text-muted">
-          {filtered.length} 筆收藏
+          {viewMode === "branches"
+            ? `${branchGroups.length} 個分店資料夾`
+            : `${filtered.length} 筆收藏`}
           {filters.city && ` · ${filters.city}`}
           {filters.district && ` ${filters.district}`}
           {totalPages > 1 && ` · 第 ${currentPage} / ${totalPages} 頁`}
         </p>
       </div>
 
+      {/* Branch folders */}
+      {viewMode === "branches" && (
+        <div className="px-4 space-y-3 pt-2">
+          {pagedGroups.length === 0 ? (
+            <div className="text-center py-16 text-muted">
+              <div className="text-4xl mb-3">📁</div>
+              <p>沒有分店資料夾</p>
+            </div>
+          ) : (
+            pagedGroups.map((group) => (
+              <div
+                key={group.key}
+                className="border border-border rounded-2xl overflow-hidden bg-card"
+              >
+                <button
+                  onClick={() =>
+                    setOpenGroup(openGroup === group.key ? null : group.key)
+                  }
+                  className="w-full flex items-center justify-between p-4 text-left"
+                >
+                  <span className="font-semibold text-base">
+                    📁 {group.title}
+                  </span>
+                  <span className="text-sm text-muted">
+                    {group.items.length} 間分店{" "}
+                    {openGroup === group.key ? "▲" : "▼"}
+                  </span>
+                </button>
+                {openGroup === group.key && (
+                  <div className="px-4 pb-4 space-y-2">
+                    {group.items.map((b) => (
+                      <div
+                        key={b.id}
+                        className="flex items-center justify-between gap-2 border-t border-border pt-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium truncate">
+                            {b.title || "未命名"}
+                          </p>
+                          <p className="text-xs text-muted">
+                            {[b.city, b.district].filter(Boolean).join(" ") ||
+                              "地區未明"}
+                          </p>
+                        </div>
+                        <div className="flex gap-3 shrink-0">
+                          <a
+                            href={b.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-primary text-sm font-medium"
+                          >
+                            原始貼文
+                          </a>
+                          <a
+                            href={`https://www.google.com/maps/search/${encodeURIComponent(
+                              [b.title, b.city, b.district]
+                                .filter(Boolean)
+                                .join(" ")
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-green-600 text-sm font-medium"
+                          >
+                            Maps
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
       {/* Bookmark List */}
+      {viewMode === "all" && (
       <div className="px-4 space-y-3 pt-2">
         {filtered.length === 0 ? (
           <div className="text-center py-16 text-muted">
@@ -350,6 +504,7 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
           ))
         )}
       </div>
+      )}
 
       {/* Pagination */}
       {totalPages > 1 && (
