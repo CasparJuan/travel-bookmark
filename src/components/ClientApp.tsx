@@ -100,36 +100,73 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
       .toLowerCase()
       .replace(/臺/g, "台")
       .replace(/[\s\-_・·,，.。()（）\[\]【】/／|｜:：;；'"]+/g, "");
-  // 資料夾名稱 = 店名去掉分店名，例：THE春 板橋店 → THE春、同樂食鍋（竹北自強店）→ 同樂食鍋
+  // 資料夾名稱 = 店名去掉分店名，例：嗑肉石鍋-竹北莊敬店、嗑肉石鍋文賢店 → 資料夾「嗑肉石鍋」
   const stripBranchName = (raw?: string | null) => {
     if (!raw) return "";
     let s = raw.trim();
     s = s.replace(/[（(【\[][^）)】\]]*(店|分店)[^）)】\]]*[）)】\]]/g, "");
     s = s.replace(/[\s\-–—|｜·・]+[^\s\-–—|｜·・]{1,12}(分店|旗艦店|本店|店)$/u, "");
-    s = s.replace(/[^\s]{2,}(分店)$/u, "");
+    // 沒分隔符號直接接分店名：嗑肉石鍋文賢店 → 嗑肉石鍋（去掉最後 2 字 + 店）
+    if (/店$/.test(s) && s.length > 5) s = s.slice(0, -3);
     return s.trim() || raw.trim();
   };
-  const branchMap = new Map<string, Bookmark[]>();
-  for (const b of filtered) {
-    const base = stripBranchName(b.title);
-    const key = normalizeTitle(base);
-    if (!key || key === normalizeTitle("店名未載明於文案")) continue;
-    const arr = branchMap.get(key) || [];
-    arr.push(b);
-    branchMap.set(key, arr);
+  const commonPrefix = (a: string, b: string) => {
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    return a.slice(0, i).replace(/[\s\-–—|｜·・]+$/, "");
+  };
+  // 同品牌分店分組：去掉分店名後同名，或店名有相同開頭且都以「店」結尾
+  const branchCandidates = filtered.filter(
+    (b) =>
+      b.title &&
+      normalizeTitle(b.title) !== normalizeTitle("店名未載明於文案")
+  );
+  const parent = branchCandidates.map((_, i) => i);
+  const find = (x: number): number =>
+    parent[x] === x ? x : (parent[x] = find(parent[x]));
+  const union = (a: number, b: number) => {
+    parent[find(a)] = find(b);
+  };
+  const byStripped = new Map<string, number>();
+  branchCandidates.forEach((b, i) => {
+    const key = normalizeTitle(stripBranchName(b.title));
+    if (byStripped.has(key)) union(i, byStripped.get(key)!);
+    else byStripped.set(key, i);
+  });
+  for (let i = 0; i < branchCandidates.length; i++) {
+    for (let j = i + 1; j < branchCandidates.length; j++) {
+      const a = branchCandidates[i].title || "";
+      const b = branchCandidates[j].title || "";
+      if (!/店$/.test(a.trim()) || !/店$/.test(b.trim())) continue;
+      const prefix = commonPrefix(a.trim(), b.trim());
+      if (prefix.length >= 3) union(i, j);
+    }
   }
-  const branchGroups = Array.from(branchMap.entries())
-    .filter(([, items]) => items.length > 1)
-    .map(([key, items]) => ({
-      key,
-      title: stripBranchName(items[0].title) || "未命名",
-      items: [...items].sort((a, b) =>
-        `${a.city || ""}${a.district || ""}`.localeCompare(
-          `${b.city || ""}${b.district || ""}`,
-          "zh-Hant"
-        )
-      ),
-    }))
+  const groupsMap = new Map<number, Bookmark[]>();
+  branchCandidates.forEach((b, i) => {
+    const root = find(i);
+    const arr = groupsMap.get(root) || [];
+    arr.push(b);
+    groupsMap.set(root, arr);
+  });
+  const branchGroups = Array.from(groupsMap.values())
+    .filter((items) => items.length > 1)
+    .map((items) => {
+      let title = stripBranchName(items[0].title);
+      for (const b of items.slice(1)) {
+        title = commonPrefix(title, stripBranchName(b.title)) || title;
+      }
+      return {
+        key: normalizeTitle(title) || normalizeTitle(items[0].title),
+        title: title || "未命名",
+        items: [...items].sort((a, b) =>
+          `${a.city || ""}${a.district || ""}`.localeCompare(
+            `${b.city || ""}${b.district || ""}`,
+            "zh-Hant"
+          )
+        ),
+      };
+    })
     .sort(
       (a, b) =>
         b.items.length - a.items.length ||
@@ -137,15 +174,18 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
     );
 
   // 全部收藏裡，多家分店用一個資料夾取代，不再一間一張卡
-  const branchByKey = new Map(branchGroups.map((g) => [g.key, g]));
+  const branchByBookmarkId = new Map<string, (typeof branchGroups)[number]>();
+  for (const g of branchGroups) {
+    for (const b of g.items) branchByBookmarkId.set(b.id, g);
+  }
   const seenGroups = new Set<string>();
   type DisplayItem =
     | { kind: "single"; bookmark: Bookmark }
     | { kind: "folder"; group: (typeof branchGroups)[number] };
   const displayItems: DisplayItem[] = [];
   for (const b of filtered) {
-    const key = normalizeTitle(stripBranchName(b.title));
-    const group = branchByKey.get(key);
+    const group = branchByBookmarkId.get(b.id);
+    const key = group?.key || "";
     if (group) {
       if (!seenGroups.has(key)) {
         seenGroups.add(key);
