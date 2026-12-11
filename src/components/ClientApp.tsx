@@ -36,14 +36,13 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
     search: "",
   });
   const [page, setPage] = useState(1);
-  const [viewMode, setViewMode] = useState<"all" | "branches">("all");
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const PAGE_SIZE = 50;
 
   // 篩選條件一變，回到第 1 頁
   useEffect(() => {
     setPage(1);
-  }, [filters.city, filters.district, filters.placeType, filters.search, viewMode]);
+  }, [filters.city, filters.district, filters.placeType, filters.search]);
 
   const districts = filters.city ? CITIES[filters.city] || [] : [];
 
@@ -137,15 +136,29 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
         a.title.localeCompare(b.title, "zh-Hant")
     );
 
-  const totalItems =
-    viewMode === "branches" ? branchGroups.length : filtered.length;
+  // 全部收藏裡，多家分店用一個資料夾取代，不再一間一張卡
+  const branchByKey = new Map(branchGroups.map((g) => [g.key, g]));
+  const seenGroups = new Set<string>();
+  type DisplayItem =
+    | { kind: "single"; bookmark: Bookmark }
+    | { kind: "folder"; group: (typeof branchGroups)[number] };
+  const displayItems: DisplayItem[] = [];
+  for (const b of filtered) {
+    const key = normalizeTitle(stripBranchName(b.title));
+    const group = branchByKey.get(key);
+    if (group) {
+      if (!seenGroups.has(key)) {
+        seenGroups.add(key);
+        displayItems.push({ kind: "folder", group });
+      }
+    } else {
+      displayItems.push({ kind: "single", bookmark: b });
+    }
+  }
+  const totalItems = displayItems.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
-  const paged = filtered.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE
-  );
-  const pagedGroups = branchGroups.slice(
+  const pagedItems = displayItems.slice(
     (currentPage - 1) * PAGE_SIZE,
     currentPage * PAGE_SIZE
   );
@@ -177,30 +190,6 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
           </span>
         </div>
       </header>
-
-      {/* View mode: 全部收藏 / 分店資料夾 */}
-      <div className="px-4 pt-4 flex gap-2">
-        <button
-          onClick={() => setViewMode("all")}
-          className={`px-4 py-1.5 rounded-full text-sm font-medium ${
-            viewMode === "all"
-              ? "bg-primary text-primary-fg"
-              : "bg-card border border-border"
-          }`}
-        >
-          全部收藏
-        </button>
-        <button
-          onClick={() => setViewMode("branches")}
-          className={`px-4 py-1.5 rounded-full text-sm font-medium ${
-            viewMode === "branches"
-              ? "bg-primary text-primary-fg"
-              : "bg-card border border-border"
-          }`}
-        >
-          📁 分店資料夾（{branchGroups.length}）
-        </button>
-      </div>
 
       {/* Filters */}
       <div className="px-4 pt-4 space-y-3">
@@ -252,25 +241,29 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
       {/* Stats */}
       <div className="px-4 pt-3 pb-1">
         <p className="text-sm text-muted">
-          {viewMode === "branches"
-            ? `${branchGroups.length} 個分店資料夾`
-            : `${filtered.length} 筆收藏`}
+          {filtered.length} 筆收藏
+          {branchGroups.length > 0 &&
+            ` · ${branchGroups.length} 個分店資料夾`}
           {filters.city && ` · ${filters.city}`}
           {filters.district && ` ${filters.district}`}
           {totalPages > 1 && ` · 第 ${currentPage} / ${totalPages} 頁`}
         </p>
       </div>
 
-      {/* Branch folders */}
-      {viewMode === "branches" && (
-        <div className="px-4 space-y-3 pt-2">
-          {pagedGroups.length === 0 ? (
-            <div className="text-center py-16 text-muted">
-              <div className="text-4xl mb-3">📁</div>
-              <p>沒有分店資料夾</p>
-            </div>
-          ) : (
-            pagedGroups.map((group) => (
+      {/* Bookmark List: 多家分店用資料夾取代 */}
+      <div className="px-4 space-y-3 pt-2">
+        {displayItems.length === 0 ? (
+          <div className="text-center py-16 text-muted">
+            <div className="text-4xl mb-3">🗺️</div>
+            <p>還沒有收藏</p>
+            <p className="text-sm mt-1">用 LINE Bot 傳連結開始收藏！</p>
+          </div>
+        ) : (
+          pagedItems.map((item) =>
+            item.kind === "folder" ? (
+              (() => {
+                const group = item.group;
+                return (
               <div
                 key={group.key}
                 className="border border-border rounded-2xl overflow-hidden bg-card"
@@ -332,22 +325,12 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
                   </div>
                 )}
               </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {/* Bookmark List */}
-      {viewMode === "all" && (
-      <div className="px-4 space-y-3 pt-2">
-        {filtered.length === 0 ? (
-          <div className="text-center py-16 text-muted">
-            <div className="text-4xl mb-3">🗺️</div>
-            <p>還沒有收藏</p>
-            <p className="text-sm mt-1">用 LINE Bot 傳連結開始收藏！</p>
-          </div>
-        ) : (
-          paged.map((bookmark) => (
+                );
+              })()
+            ) : (
+              (() => {
+                const bookmark = item.bookmark;
+                return (
             <div key={bookmark.id} className="border border-border rounded-2xl overflow-hidden bg-card">
               <div className="p-4 space-y-2">
                 {editingId === bookmark.id ? (
@@ -501,10 +484,12 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
                 )}
               </div>
             </div>
-          ))
+                );
+              })()
+            )
+          )
         )}
       </div>
-      )}
 
       {/* Pagination */}
       {totalPages > 1 && (
