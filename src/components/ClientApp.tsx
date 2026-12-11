@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { Bookmark } from "@/lib/types";
 import { CITIES, PlaceType, PLACE_TYPE_LABELS } from "@/lib/types";
@@ -35,6 +35,13 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
     placeType: "",
     search: "",
   });
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 50;
+
+  // 篩選條件一變，回到第 1 頁
+  useEffect(() => {
+    setPage(1);
+  }, [filters.city, filters.district, filters.placeType, filters.search]);
 
   const districts = filters.city ? CITIES[filters.city] || [] : [];
 
@@ -84,6 +91,29 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
     }
     return true;
   });
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const paged = filtered.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
+
+  const goToPage = (p: number) => {
+    const next = Math.min(Math.max(1, p), totalPages);
+    setPage(next);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  // 頁碼只顯示目前頁附近，避免幾百頁全擠在一起
+  const pageNumbers: number[] = [];
+  for (
+    let p = Math.max(1, currentPage - 2);
+    p <= Math.min(totalPages, currentPage + 2);
+    p++
+  ) {
+    pageNumbers.push(p);
+  }
 
   return (
     <div className="max-w-lg mx-auto pb-24">
@@ -150,6 +180,7 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
           {filtered.length} 筆收藏
           {filters.city && ` · ${filters.city}`}
           {filters.district && ` ${filters.district}`}
+          {totalPages > 1 && ` · 第 ${currentPage} / ${totalPages} 頁`}
         </p>
       </div>
 
@@ -162,7 +193,7 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
             <p className="text-sm mt-1">用 LINE Bot 傳連結開始收藏！</p>
           </div>
         ) : (
-          filtered.map((bookmark) => (
+          paged.map((bookmark) => (
             <div key={bookmark.id} className="border border-border rounded-2xl overflow-hidden bg-card">
               <div className="p-4 space-y-2">
                 {editingId === bookmark.id ? (
@@ -319,6 +350,61 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
           ))
         )}
       </div>
+
+      {/* Pagination */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-center gap-2 px-4 py-6 flex-wrap">
+          <button
+            onClick={() => goToPage(currentPage - 1)}
+            disabled={currentPage <= 1}
+            className="px-3 py-1.5 rounded-full border border-border bg-card text-sm disabled:opacity-40"
+          >
+            上一頁
+          </button>
+          {pageNumbers[0] > 1 && (
+            <>
+              <button
+                onClick={() => goToPage(1)}
+                className="px-3 py-1.5 rounded-full border border-border bg-card text-sm"
+              >
+                1
+              </button>
+              <span className="text-muted text-sm">…</span>
+            </>
+          )}
+          {pageNumbers.map((p) => (
+            <button
+              key={p}
+              onClick={() => goToPage(p)}
+              className={`px-3 py-1.5 rounded-full text-sm ${
+                p === currentPage
+                  ? "bg-primary text-primary-fg font-semibold"
+                  : "border border-border bg-card"
+              }`}
+            >
+              {p}
+            </button>
+          ))}
+          {pageNumbers[pageNumbers.length - 1] < totalPages && (
+            <>
+              <span className="text-muted text-sm">…</span>
+              <button
+                onClick={() => goToPage(totalPages)}
+                className="px-3 py-1.5 rounded-full border border-border bg-card text-sm"
+              >
+                {totalPages}
+              </button>
+            </>
+          )}
+          <button
+            onClick={() => goToPage(currentPage + 1)}
+            disabled={currentPage >= totalPages}
+            className="px-3 py-1.5 rounded-full border border-border bg-card text-sm disabled:opacity-40"
+          >
+            下一頁
+          </button>
+        </div>
+      )}
     </div>
   );
 }
