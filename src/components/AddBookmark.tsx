@@ -4,6 +4,7 @@ import { useState, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import { CITIES, PlaceType, PLACE_TYPE_LABELS } from "@/lib/types";
 import { detectPlatform, platformEmoji } from "@/lib/utils";
+import { findDuplicate, normalizeUrl, duplicateMessage } from "@/lib/duplicate";
 
 interface Props {
   groupId: string;
@@ -70,11 +71,25 @@ export default function AddBookmark({ groupId, userId, onAdded, onClose }: Props
 
     setLoading(true);
     const platform = detectPlatform(url);
+    const cleanUrl = normalizeUrl(url);
+
+    // 存之前先查重複：連結一樣，或同名同縣市行政區，就擋掉
+    const existing = await findDuplicate(supabase, groupId, {
+      url: cleanUrl,
+      title: title.trim() || null,
+      city: city || null,
+      district: district || null,
+    });
+    if (existing) {
+      alert(`⚠️ ${duplicateMessage(existing)}\n已擋掉，沒有重複存入。`);
+      setLoading(false);
+      return;
+    }
 
     const { error } = await supabase.from("bookmarks").insert({
       group_id: groupId,
       created_by: userId,
-      url: url.trim(),
+      url: cleanUrl,
       platform,
       title: title.trim() || null,
       description: description.trim() || null,

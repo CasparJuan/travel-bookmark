@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { detectPlatform, platformEmoji, placeTypeEmoji } from "@/lib/utils";
 import { cleanCaption, extractPlaceName } from "@/lib/caption";
+import { findDuplicate, normalizeUrl, duplicateMessage } from "@/lib/duplicate";
 
 const CHANNEL_SECRET = process.env.LINE_CHANNEL_SECRET || "";
 const CHANNEL_ACCESS_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN || "";
@@ -153,11 +154,26 @@ async function handleUrl(url: string, extraText: string, replyToken: string) {
     placeType = guessPlaceType(ogCombined);
   }
 
+  // 存之前先查重複：連結一樣，或同名同縣市，就擋掉並回覆「這個存過了」
+  const cleanUrl = normalizeUrl(url);
+  const existing = await findDuplicate(supabase, DEFAULT_GROUP_ID, {
+    url: cleanUrl,
+    title: title || og.title || null,
+    city,
+    district: null,
+  }).catch(() => null);
+  if (existing) {
+    await replyMessage(replyToken, [
+      { type: "text", text: `⚠️ ${duplicateMessage(existing)}\n已擋掉，沒有重複存入。` },
+    ]);
+    return;
+  }
+
   // Check if this URL already exists (RPC returns existing on conflict)
   const { data, error } = await supabase.rpc("insert_bookmark_from_bot", {
     p_group_id: DEFAULT_GROUP_ID,
     p_created_by: DEFAULT_USER_ID,
-    p_url: url,
+    p_url: cleanUrl,
     p_platform: platform,
     p_title: title || og.title || null,
     p_description: description,
