@@ -219,158 +219,7 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
     pageNumbers.push(p);
   }
 
-  return (
-    <div className="max-w-lg mx-auto pb-24">
-      {/* Header */}
-      <header className="sticky top-0 z-40 bg-stone-50/90 backdrop-blur-lg border-b border-border px-4 py-3">
-        <div className="flex items-center justify-between">
-          <h1 className="text-lg font-bold">📍 旅遊收藏</h1>
-          <span className="text-sm px-3 py-1 rounded-full bg-card border border-border">
-            👥 {groupName}
-          </span>
-        </div>
-      </header>
-
-      {/* Filters */}
-      <div className="px-4 pt-4 space-y-3">
-        <input
-          type="text"
-          placeholder="搜尋名稱或標籤..."
-          value={filters.search}
-          onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-          className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm outline-none focus:ring-2 focus:ring-primary"
-        />
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          <select
-            value={filters.city}
-            onChange={(e) => setFilters({ ...filters, city: e.target.value, district: "" })}
-            className="px-3 py-1.5 rounded-full border border-border bg-card text-sm shrink-0"
-          >
-            <option value="">所有縣市</option>
-            {Object.keys(CITIES).map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
-
-          {filters.city && districts.length > 0 && (
-            <select
-              value={filters.district}
-              onChange={(e) => setFilters({ ...filters, district: e.target.value })}
-              className="px-3 py-1.5 rounded-full border border-border bg-card text-sm shrink-0"
-            >
-              <option value="">所有區域</option>
-              {districts.map((d) => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
-          )}
-
-          <select
-            value={filters.placeType}
-            onChange={(e) => setFilters({ ...filters, placeType: e.target.value })}
-            className="px-3 py-1.5 rounded-full border border-border bg-card text-sm shrink-0"
-          >
-            <option value="">所有類型</option>
-            {(Object.entries(PLACE_TYPE_LABELS) as [PlaceType, string][]).map(([key, label]) => (
-              <option key={key} value={key}>{label}</option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Stats */}
-      <div className="px-4 pt-3 pb-1">
-        <p className="text-sm text-muted">
-          {filtered.length} 筆收藏
-          {branchGroups.length > 0 &&
-            ` · ${branchGroups.length} 個分店資料夾`}
-          {filters.city && ` · ${filters.city}`}
-          {filters.district && ` ${filters.district}`}
-          {totalPages > 1 && ` · 第 ${currentPage} / ${totalPages} 頁`}
-        </p>
-      </div>
-
-      {/* Bookmark List: 多家分店用資料夾取代 */}
-      <div className="px-4 space-y-3 pt-2">
-        {displayItems.length === 0 ? (
-          <div className="text-center py-16 text-muted">
-            <div className="text-4xl mb-3">🗺️</div>
-            <p>還沒有收藏</p>
-            <p className="text-sm mt-1">用 LINE Bot 傳連結開始收藏！</p>
-          </div>
-        ) : (
-          pagedItems.map((item) =>
-            item.kind === "folder" ? (
-              (() => {
-                const group = item.group;
-                return (
-              <div
-                key={group.key}
-                className="border border-border rounded-2xl overflow-hidden bg-card"
-              >
-                <button
-                  onClick={() =>
-                    setOpenGroup(openGroup === group.key ? null : group.key)
-                  }
-                  className="w-full flex items-center justify-between p-4 text-left"
-                >
-                  <span className="font-semibold text-base">
-                    📁 {group.title}
-                  </span>
-                  <span className="text-sm text-muted">
-                    {group.items.length} 間分店{" "}
-                    {openGroup === group.key ? "▲" : "▼"}
-                  </span>
-                </button>
-                {openGroup === group.key && (
-                  <div className="px-4 pb-4 space-y-2">
-                    {group.items.map((b) => (
-                      <div
-                        key={b.id}
-                        className="flex items-center justify-between gap-2 border-t border-border pt-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium truncate">
-                            {b.title || "未命名"}
-                          </p>
-                          <p className="text-xs text-muted">
-                            {[b.city, b.district].filter(Boolean).join(" ") ||
-                              "地區未明"}
-                          </p>
-                        </div>
-                        <div className="flex gap-3 shrink-0">
-                          <a
-                            href={b.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-primary text-sm font-medium"
-                          >
-                            原始貼文
-                          </a>
-                          <a
-                            href={`https://www.google.com/maps/search/${encodeURIComponent(
-                              [b.title, b.city, b.district]
-                                .filter(Boolean)
-                                .join(" ")
-                            )}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-green-600 text-sm font-medium"
-                          >
-                            Maps
-                          </a>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-                );
-              })()
-            ) : (
-              (() => {
-                const bookmark = item.bookmark;
-                return (
+  const renderCard = (bookmark: Bookmark) => (
             <div key={bookmark.id} className="border border-border rounded-2xl overflow-hidden bg-card">
               <div className="p-4 space-y-2">
                 {editingId === bookmark.id ? (
@@ -524,8 +373,121 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
                 )}
               </div>
             </div>
+  );
+
+  return (
+    <div className="max-w-lg mx-auto pb-24">
+      {/* Header */}
+      <header className="sticky top-0 z-40 bg-stone-50/90 backdrop-blur-lg border-b border-border px-4 py-3">
+        <div className="flex items-center justify-between">
+          <h1 className="text-lg font-bold">📍 旅遊收藏</h1>
+          <span className="text-sm px-3 py-1 rounded-full bg-card border border-border">
+            👥 {groupName}
+          </span>
+        </div>
+      </header>
+
+      {/* Filters */}
+      <div className="px-4 pt-4 space-y-3">
+        <input
+          type="text"
+          placeholder="搜尋名稱或標籤..."
+          value={filters.search}
+          onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+          className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm outline-none focus:ring-2 focus:ring-primary"
+        />
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          <select
+            value={filters.city}
+            onChange={(e) => setFilters({ ...filters, city: e.target.value, district: "" })}
+            className="px-3 py-1.5 rounded-full border border-border bg-card text-sm shrink-0"
+          >
+            <option value="">所有縣市</option>
+            {Object.keys(CITIES).map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+
+          {filters.city && districts.length > 0 && (
+            <select
+              value={filters.district}
+              onChange={(e) => setFilters({ ...filters, district: e.target.value })}
+              className="px-3 py-1.5 rounded-full border border-border bg-card text-sm shrink-0"
+            >
+              <option value="">所有區域</option>
+              {districts.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          )}
+
+          <select
+            value={filters.placeType}
+            onChange={(e) => setFilters({ ...filters, placeType: e.target.value })}
+            className="px-3 py-1.5 rounded-full border border-border bg-card text-sm shrink-0"
+          >
+            <option value="">所有類型</option>
+            {(Object.entries(PLACE_TYPE_LABELS) as [PlaceType, string][]).map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Stats */}
+      <div className="px-4 pt-3 pb-1">
+        <p className="text-sm text-muted">
+          {filtered.length} 筆收藏
+          {branchGroups.length > 0 &&
+            ` · ${branchGroups.length} 個分店資料夾`}
+          {filters.city && ` · ${filters.city}`}
+          {filters.district && ` ${filters.district}`}
+          {totalPages > 1 && ` · 第 ${currentPage} / ${totalPages} 頁`}
+        </p>
+      </div>
+
+      {/* Bookmark List: 多家分店用資料夾取代 */}
+      <div className="px-4 space-y-3 pt-2">
+        {displayItems.length === 0 ? (
+          <div className="text-center py-16 text-muted">
+            <div className="text-4xl mb-3">🗺️</div>
+            <p>還沒有收藏</p>
+            <p className="text-sm mt-1">用 LINE Bot 傳連結開始收藏！</p>
+          </div>
+        ) : (
+          pagedItems.map((item) =>
+            item.kind === "folder" ? (
+              (() => {
+                const group = item.group;
+                return (
+              <div
+                key={group.key}
+                className="border border-border rounded-2xl overflow-hidden bg-card"
+              >
+                <button
+                  onClick={() =>
+                    setOpenGroup(openGroup === group.key ? null : group.key)
+                  }
+                  className="w-full flex items-center justify-between p-4 text-left"
+                >
+                  <span className="font-semibold text-base">
+                    📁 {group.title}
+                  </span>
+                  <span className="text-sm text-muted">
+                    {group.items.length} 間分店{" "}
+                    {openGroup === group.key ? "▲" : "▼"}
+                  </span>
+                </button>
+                {openGroup === group.key && (
+                  <div className="px-3 pb-3 space-y-3">
+                    {group.items.map((b) => renderCard(b))}
+                  </div>
+                )}
+              </div>
                 );
               })()
+            ) : (
+              renderCard(item.bookmark)
             )
           )
         )}
