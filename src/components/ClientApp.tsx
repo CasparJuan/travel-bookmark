@@ -93,21 +93,22 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
     return true;
   });
 
-  // 分店資料夾：同名出現不只一次的，收進同一個資料夾，依縣市行政區排
+  // 分店資料夾：同品牌多家分店收進同一個資料夾，依縣市行政區排
   const normalizeTitle = (s?: string | null) =>
     (s || "")
       .normalize("NFKC")
       .toLowerCase()
       .replace(/臺/g, "台")
-      .replace(/[\s\-_・·,，.。()（）\[\]【】/／|｜:：;；'"]+/g, "");
+      .replace(/[\s\-_・·,，.。()（）\[\]【】/／|｜:：;；'"!！?？~～#＃@＠]+/g, "");
   // 資料夾名稱 = 店名去掉分店名，例：嗑肉石鍋-竹北莊敬店、嗑肉石鍋文賢店 → 資料夾「嗑肉石鍋」
   const stripBranchName = (raw?: string | null) => {
     if (!raw) return "";
     let s = raw.trim();
-    s = s.replace(/[（(【\[][^）)】\]]*(店|分店)[^）)】\]]*[）)】\]]/g, "");
-    s = s.replace(/[\s\-–—|｜·・]+[^\s\-–—|｜·・]{1,12}(分店|旗艦店|本店|店)$/u, "");
+    s = s.replace(/[（(【\[][^）)】\]]*(店|分店|門市)[^）)】\]]*[）)】\]]/g, "");
+    s = s.replace(/[\s\-–—|｜·・]+[^\s\-–—|｜·・]{1,12}(分店|旗艦店|本店|門市|店)$/u, "");
     // 沒分隔符號直接接分店名：嗑肉石鍋文賢店 → 嗑肉石鍋（去掉最後 2 字 + 店）
-    if (/店$/.test(s) && s.length > 5) s = s.slice(0, -3);
+    if (/門市$/.test(s) && s.length > 5) s = s.slice(0, -4);
+    else if (/店$/.test(s) && s.length > 5) s = s.slice(0, -3);
     return s.trim() || raw.trim();
   };
   const commonPrefix = (a: string, b: string) => {
@@ -115,7 +116,16 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
     while (i < a.length && i < b.length && a[i] === b[i]) i++;
     return a.slice(0, i).replace(/[\s\-–—|｜·・]+$/, "");
   };
-  // 同品牌分店分組：去掉分店名後同名，或店名有相同開頭且都以「店」結尾
+  // 分店標記：以店/門市結尾，或括號裡有店/門市，例：星巴克花蓮貨櫃屋門市、今鶴義式料理 Jinher（逢甲店）
+  const hasBranchMarker = (raw?: string | null) => {
+    const s = (raw || "").trim();
+    return (
+      /(分店|旗艦店|門市|店)[）)】\]]?$/.test(s) ||
+      /[（(【\[][^）)】\]]*(店|門市)/.test(s)
+    );
+  };
+  // 同品牌分店分組。舊邏輯只認「去掉分店名後同名」或「都以店結尾且共同前綴>=3」，
+  // 漏掉門市結尾、括號分店、無店後綴的本店（旭集 vs 旭集竹北店），那些卡片就留在資料夾外重複顯示。
   const branchCandidates = filtered.filter(
     (b) =>
       b.title &&
@@ -127,19 +137,55 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
   const union = (a: number, b: number) => {
     parent[find(a)] = find(b);
   };
+  const bases = branchCandidates.map((b) =>
+    normalizeTitle(stripBranchName(b.title))
+  );
+  const norms = branchCandidates.map((b) => normalizeTitle(b.title));
   const byStripped = new Map<string, number>();
-  branchCandidates.forEach((b, i) => {
-    const key = normalizeTitle(stripBranchName(b.title));
+  bases.forEach((key, i) => {
+    if (key.length < 2) return;
     if (byStripped.has(key)) union(i, byStripped.get(key)!);
     else byStripped.set(key, i);
   });
-  for (let i = 0; i < branchCandidates.length; i++) {
-    for (let j = i + 1; j < branchCandidates.length; j++) {
-      const a = branchCandidates[i].title || "";
-      const b = branchCandidates[j].title || "";
-      if (!/店$/.test(a.trim()) || !/店$/.test(b.trim())) continue;
-      const prefix = commonPrefix(a.trim(), b.trim());
-      if (prefix.length >= 3) union(i, j);
+  // 只比開頭相同的，避免 7 千筆兩兩比對
+  const buckets = new Map<string, number[]>();
+  norms.forEach((n, i) => {
+    const k = n.slice(0, 2);
+    const arr = buckets.get(k) || [];
+    arr.push(i);
+    buckets.set(k, arr);
+  });
+  for (const idxs of buckets.values()) {
+    for (let ii = 0; ii < idxs.length; ii++) {
+      for (let jj = ii + 1; jj < idxs.length; jj++) {
+        const i = idxs[ii];
+        const j = idxs[jj];
+        if (find(i) === find(j)) continue;
+        const ba = bases[i];
+        const bb = bases[j];
+        const [short, long, longIdx] =
+          ba.length <= bb.length ? [ba, bb, j] : [bb, ba, i];
+        // 一邊的店名是另一邊的開頭，且長的那邊帶分店標記（或只多 2 字）
+        if (
+          short.length >= 3 &&
+          long.startsWith(short) &&
+          (hasBranchMarker(branchCandidates[longIdx].title) ||
+            long.length - short.length <= 2)
+        ) {
+          union(i, j);
+          continue;
+        }
+        // 共同前綴夠長，且兩邊都有分店標記（或前綴 >= 6），避免 Cafe、日月潭這類泛稱誤併
+        const prefix = commonPrefix(norms[i], norms[j]);
+        if (
+          prefix.length >= 4 &&
+          ((hasBranchMarker(branchCandidates[i].title) &&
+            hasBranchMarker(branchCandidates[j].title)) ||
+            prefix.length >= 6)
+        ) {
+          union(i, j);
+        }
+      }
     }
   }
   const groupsMap = new Map<number, Bookmark[]>();
@@ -149,15 +195,24 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
     arr.push(b);
     groupsMap.set(root, arr);
   });
-  const branchGroups = Array.from(groupsMap.values())
-    .filter((items) => items.length > 1)
-    .map((items) => {
-      let title = stripBranchName(items[0].title);
-      for (const b of items.slice(1)) {
-        title = commonPrefix(title, stripBranchName(b.title)) || title;
+  const branchGroups = Array.from(groupsMap.entries())
+    .filter(([, items]) => items.length > 1)
+    .map(([root, items]) => {
+      // 資料夾名取最短的去分店名店名（多半就是品牌名），太短時退回共同前綴
+      const stripped = items
+        .map((b) => stripBranchName(b.title))
+        .sort((a, b) => a.length - b.length);
+      let title = stripped[0];
+      if (normalizeTitle(title).length < 2) {
+        title = stripped[stripped.length - 1];
+        for (const b of items) {
+          title = commonPrefix(title, stripBranchName(b.title)) || title;
+        }
       }
       return {
-        key: normalizeTitle(title) || normalizeTitle(items[0].title),
+        // key 必須唯一：舊版只用店名，不同資料夾會碰撞（實測 m、t、墨竹亭），
+        // seenGroups 會誤判已顯示、React key 也重複，造成資料夾外重複/消失
+        key: `branch-${root}-${items[0].id}`,
         title: title || "未命名",
         items: [...items].sort((a, b) =>
           `${a.city || ""}${a.district || ""}`.localeCompare(
@@ -173,10 +228,12 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
         a.title.localeCompare(b.title, "zh-Hant")
     );
 
-  // 全部收藏裡，多家分店用一個資料夾取代，不再一間一張卡
+  // 全部收藏裡，多家分店用一個資料夾取代，已進資料夾的卡片絕不在外面重複顯示
   const branchByBookmarkId = new Map<string, (typeof branchGroups)[number]>();
   for (const g of branchGroups) {
-    for (const b of g.items) branchByBookmarkId.set(b.id, g);
+    for (const b of g.items) {
+      if (!branchByBookmarkId.has(b.id)) branchByBookmarkId.set(b.id, g);
+    }
   }
   const seenGroups = new Set<string>();
   type DisplayItem =
@@ -185,10 +242,9 @@ export default function ClientApp({ initialBookmarks, groupName }: Props) {
   const displayItems: DisplayItem[] = [];
   for (const b of filtered) {
     const group = branchByBookmarkId.get(b.id);
-    const key = group?.key || "";
     if (group) {
-      if (!seenGroups.has(key)) {
-        seenGroups.add(key);
+      if (!seenGroups.has(group.key)) {
+        seenGroups.add(group.key);
         displayItems.push({ kind: "folder", group });
       }
     } else {
